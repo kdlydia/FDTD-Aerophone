@@ -71,7 +71,7 @@ R_y_curr = R_H0
 R_y_prev = R_H0
 R_zeta = 0
 
-SIM_T = 2  # Simulation time [s]
+SIM_T = 5  # Simulation time [s]
 SIM_N = int(SIM_T * fs)
 
 pressure = np.zeros((SIM_N, nx+1))
