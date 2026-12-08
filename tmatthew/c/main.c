@@ -5,6 +5,73 @@
 
 #define PI 3.14159265359f
 
+
+// write_wav function generated with ChatGPT
+void write_wav(
+    const char *filename,
+    const float *audio,
+    int num_samples,
+    int sample_rate
+) {
+    FILE *fp = fopen(filename, "wb");
+
+    if (!fp) {
+        perror("Could not open WAV file");
+        return;
+    }
+
+    uint16_t audio_format = 1;  // PCM
+    uint16_t channels = 1;      // Mono
+    uint16_t bits_per_sample = 16;
+    uint16_t block_align = channels * bits_per_sample / 8;
+
+    uint32_t fs = sample_rate;
+    uint32_t byte_rate = fs * block_align;
+    uint32_t data_size = num_samples * block_align;
+    uint32_t chunk_size = 36 + data_size;
+    uint32_t fmt_size = 16;
+
+    // RIFF header
+    fwrite("RIFF", 1, 4, fp);
+    fwrite(&chunk_size, 4, 1, fp);
+    fwrite("WAVE", 1, 4, fp);
+
+    // Format chunk
+    fwrite("fmt ", 1, 4, fp);
+    fwrite(&fmt_size, 4, 1, fp);
+    fwrite(&audio_format, 2, 1, fp);
+    fwrite(&channels, 2, 1, fp);
+    fwrite(&fs, 4, 1, fp);
+    fwrite(&byte_rate, 4, 1, fp);
+    fwrite(&block_align, 2, 1, fp);
+    fwrite(&bits_per_sample, 2, 1, fp);
+
+    // Data chunk
+    fwrite("data", 1, 4, fp);
+    fwrite(&data_size, 4, 1, fp);
+
+    // Find peak amplitude for normalization
+    float peak = 0.f;
+
+    for (int i = 0; i < num_samples; ++i) {
+        peak = fmaxf(peak, fabsf(audio[i]));
+    }
+
+    float gain = peak > 0.f ? 0.7f / peak : 0.f;
+
+    // Convert floating-point samples to 16-bit PCM
+    for (int i = 0; i < num_samples; ++i) {
+        int16_t sample = (int16_t) (
+            audio[i] * gain * 32767.f
+        );
+
+        fwrite(&sample, 2, 1, fp);
+    }
+
+    fclose(fp);
+}
+
+
 void evolve(
     float *const psi_next,
     const float *const psi_curr,
@@ -22,18 +89,21 @@ void evolve(
     }
 }
 
+
 float pos(float x) {
     return (x + fabsf(x))/2.f;
 }
+
 
 float sign(float x) {
     return (x > 0.f) - (x < 0.f);
 }
 
+
 int main() {
     float rho = 1.2;  // Air density [kg/m^3]
     float c = 343;    // Wave speed [m/s]
-    float L = 1.4;    // Bore length [m]
+    float L = 1.0;    // Bore length [m]
     float sqrt_2_rho = sqrtf(2.f/rho);
 
     // Discretization
@@ -46,7 +116,7 @@ int main() {
     float lam2 = powf(lam,2);
 
     float R0 = 0.3e-2;  // Bore input radius [m]
-    float RN = 1e-2;    // Bore output radius [m]
+    float RN = 4e-2;    // Bore output radius [m]
     float *S = malloc((nx+1) * sizeof(float));
     float *S_mu = malloc((nx+1) * sizeof(float));
     for (int i = 0; i < nx+1; ++i) {
@@ -174,9 +244,9 @@ int main() {
         R_zeta = R_zeta_next;
         R_y_prev = R_y_curr;
         R_y_curr = R_y_next;
-
-        printf("%f\n", R_y_next);
     }
+
+    write_wav("audio_out.wav", audio_out, SIM_N, fs);
 
     return 0;
 }

@@ -4,10 +4,10 @@ import matplotlib.pyplot as plt
 import matplotlib.animation
 import soundfile as sf
 
-L = 1.4    # Bore length [m]
+L = 1.5    # Bore length [m]
 c = 343    # Wave speed [m/s]
 rho = 1.2  # Air density [kg / m^3]
-p_m = 2e3  # Blowing pressure [Pa]
+p_m = 4e3  # Blowing pressure [Pa]
 
 # Discretization
 fs = 48e3
