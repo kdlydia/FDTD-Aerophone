@@ -1,13 +1,14 @@
 import numpy as np
 import scipy as sp
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.animation
 import soundfile as sf
 
-L = 1.5    # Bore length [m]
+L = 0.9    # Bore length [m]
 c = 343    # Wave speed [m/s]
 rho = 1.2  # Air density [kg / m^3]
-p_m = 4e3  # Blowing pressure [Pa]
+p_m = 3e3  # Blowing pressure [Pa]
 
 # Discretization
 fs = 48e3
@@ -17,8 +18,8 @@ nx = int(L / dx)
 dx = L/nx
 lam = c * dt/dx
 
-R0 = 0.3e-2  # Bore input radius [m]
-RN = 4e-2    # Bore output radius [m]
+R0 = 0.255e-2  # Bore input radius [m]
+RN = 3e-2    # Bore output radius [m]
 R = np.linspace(R0, RN, num=nx+1)
 S = np.pi * R**2
 S_ext = np.concatenate([[S[0]], S, [S[-1]]])
@@ -71,7 +72,7 @@ R_y_curr = R_H0
 R_y_prev = R_H0
 R_zeta = 0
 
-SIM_T = 5  # Simulation time [s]
+SIM_T = 6  # Simulation time [s]
 SIM_N = int(SIM_T * fs)
 
 pressure = np.zeros((SIM_N, nx+1))
@@ -113,7 +114,11 @@ def plot_stft(f, hop_size, sr, ax=None):
     X, Y = np.meshgrid(t, freqs)
 
     if ax is None:
-        fig, ax = plt.subplots(1, 1, figsize=(8, 4))
+        save = True
+        fig, ax = plt.subplots(1, 1, figsize=(11, 2.5), layout='constrained')
+    else:
+        save = False
+
     logmag = 20*np.log10(np.abs(f) + 1e-12)
     logmag -= np.max(logmag)
     ax.pcolormesh(X, Y, logmag, cmap='inferno', vmin=-80, vmax=0)
@@ -122,8 +127,8 @@ def plot_stft(f, hop_size, sr, ax=None):
     ax.set_yscale('log')
     ax.set_ylim([20, sr/2])
 
-    if ax is None:
-        fig.tight_layout()
+    if save:
+        fig.savefig('./plt/spectrogram_nonlinear.png', dpi=800)
 
 
 for n in range(SIM_N):
@@ -211,7 +216,7 @@ anim = matplotlib.animation.FuncAnimation(
 
 audio_out = pressure[:,-1]
 out_normalized = audio_out / np.max(np.abs(audio_out))
-sf.write('./plt/audio_out.wav', 0.7 * out_normalized, int(fs))
+sf.write('./plt/audio_out.mp3', 0.7 * out_normalized, int(fs))
 
 audio_fft = np.fft.rfft(audio_out)
 audio_logmag = 20*np.log10(np.abs(audio_fft) + 1e-9)
