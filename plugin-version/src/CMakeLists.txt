@@ -10,7 +10,8 @@ target_sources(Aerophone PRIVATE
     AerophoneProcessor.cpp
     AerophoneEditor.cpp
     HarmonicOscillator.cpp
-    DampedWave.cpp)
+    DampedWave.cpp
+    AerophoneSolver.cpp)
 target_compile_features(Aerophone PRIVATE cxx_std_17)
 
 target_compile_definitions(Aerophone PUBLIC
