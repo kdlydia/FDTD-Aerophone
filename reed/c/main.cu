@@ -5,8 +5,10 @@
 #include <sys/time.h>
 
 #define PI 3.14159265359f
-#define N_PIPES 6
-
+#define N_PIPES 36
+#define THREADS_PER_BLOCK 1024
+#define VEC_LEN (N_PIPES*THREADS_PER_BLOCK)
+#define BUF_LEN 64
 
 // write_wav function generated with ChatGPT
 void write_wav(
@@ -74,51 +76,153 @@ void write_wav(
 }
 
 
-__global__
-void evolve(
-    float *const psi_next,
-    const float *const psi_curr,
-    const float *const psi_prev,
-    const float *const psi_C1,
-    const float *const psi_C2,
-    const float *const psi_C3,
-    const float *const psi_C4
-) {
-    int i = threadIdx.x + 1;
-    psi_next[i] =
-        psi_C1[i] * psi_curr[i+1] +
-        psi_C2[i] * psi_curr[i-1] +
-        psi_C3[i] * psi_curr[i] +
-        psi_C4[i] * psi_prev[i];
-}
-
-
-float pos(float x) {
+__device__ float pos(float x) {
     return (x + fabsf(x))/2.f;
 }
 
 
-float sign(float x) {
+__device__ float sign(float x) {
     return (x > 0.f) - (x < 0.f);
+}
+
+
+__global__
+void evolve(
+    float *psi_next,
+    float *psi_curr,
+    float *psi_prev,
+    const float *const psi_C1,
+    const float *const psi_C2,
+    const float *const psi_C3,
+    const float *const psi_C4,
+    float *R_y_next,
+    float *R_y_curr,
+    float *R_y_prev,
+    float *R_zeta,
+    const int *const nx_all,
+    const float *const dx_all,
+    float *const audio_buf,
+    const float *const S_mu,
+    const float *const p_m,
+    float dt, float rho, float c, float sqrt_2_rho,
+    float R_S, float R_w, float R_m, float R_w02,
+    float R_d, float R_kc, float R_alpha, float R_H0,
+    int n_samples
+) {
+    int p = blockIdx.x;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+
+    int idxl = blockIdx.x * blockDim.x;
+    int idxr = idxl + nx_all[p];
+    float dx = dx_all[p];
+
+    for (int n = 0; n < n_samples; ++n) {
+        if (threadIdx.x == 0) {
+            // Reed
+            float g = sqrtf(
+                (R_alpha+1.f) * R_kc *
+                powf(pos(-R_y_curr[p]), R_alpha-1.f) / 2.f
+            );
+
+            float R_a1 = -2.f/dt * (R_y_curr[p]-R_y_prev[p])/dt +
+                R_w02*R_y_prev[p] - R_w02*R_H0 - g*R_zeta[p]/R_m;
+            float R_a2 = 2.f/dt + 2.f*R_d + R_w02*dt + dt*g*g/(2.f*R_m);
+
+            float R_b3 = R_a2*R_m/(R_S*R_S);
+            float R_b1 = R_w*pos(R_y_curr[p])*sqrt_2_rho*R_b3;
+            float R_b2 = R_S*R_a1/R_a2*R_b3;
+
+            float R_beta = 2.f*c*c/dx;
+            float R_c1 = -2.f*S_mu[idxl]/(rho*R_beta*dt);
+            float R_c2 =
+                -R_c1*p_m[p] -
+                2.f*c*c*S_mu[idxl]/(R_beta*dx) *
+                    (psi_curr[idxl+1]-psi_curr[idxl])/dx -
+                2.f*S_mu[idxl]/(R_beta*dt) *
+                    (psi_curr[idxl]-psi_prev[idxl])/dt;
+
+            float R_d1 = R_b1/(1.f-R_b3*R_c1);
+            float R_d2 = (R_b2-R_b3*R_c2)/(1.f-R_b3*R_c1);
+
+            float p_delta_C = -R_d1 + sqrtf(R_d1*R_d1 + 4.f*fabsf(R_d2));
+            float p_delta = -sign(R_d2) * p_delta_C*p_delta_C / 4.f;
+            float p_in = p_m[p]-p_delta;
+
+            float R_e1 = 1.f/(dt*dt) + R_d/dt + R_w02/2.f + g*g/(4.f*R_m);
+            float R_e2 = -2.f/(dt*dt);
+            float R_e3 = 1.f/(dt*dt) - R_d/dt + R_w02/2.f - g*g/(4.f*R_m);
+            float R_e4 = -R_w02*R_H0 - g*R_zeta[p]/R_m;
+
+            R_y_next[p] = (
+                -R_S*p_delta/R_m - R_e2*R_y_curr[p] - R_e3*R_y_prev[p] - R_e4
+            ) / R_e1;
+
+            R_zeta[p] -= g*(R_y_next[p]-R_y_prev[p])/2.f;
+
+            psi_next[idxl] = p_in*2.f*dt/rho + psi_prev[idxl];
+        } else if (i < idxr) {
+            // Bore interior
+            psi_next[i] =
+                psi_C1[i] * psi_curr[i+1] +
+                psi_C2[i] * psi_curr[i-1] +
+                psi_C3[i] * psi_curr[i] +
+                psi_C4[i] * psi_prev[i];
+        } else if (i == idxr) {
+            // Radiating boundary
+            psi_next[i] =
+                psi_C2[i] * psi_curr[i-1] +
+                psi_C3[i] * psi_curr[i] +
+                psi_C4[i] * psi_prev[i];
+            audio_buf[p*BUF_LEN + n] = rho * (
+                psi_next[i] - psi_prev[i]
+            ) / (2.f*dt);
+        }
+
+        __syncthreads();
+
+        float *tmp = psi_prev;
+        psi_prev = psi_curr;
+        psi_curr = psi_next;
+        psi_next = tmp;
+
+        tmp = R_y_prev;
+        R_y_prev = R_y_curr;
+        R_y_curr = R_y_next;
+        R_y_next = tmp;
+    }
 }
 
 
 int main() {
     // Blowing pressure [Pa]
-    float p_m[N_PIPES] = {2e3, 0e3, 3e3, 0e3, 0e3, 3e3};
+    float *p_m;
+    cudaMallocManaged(&p_m, N_PIPES * sizeof(float));
 
     // Bore lengths [m]
-    float L_all[N_PIPES] = {0.9, 1.0, 1.1, 1.2, 1.3, 1.4};
+    float L_all[N_PIPES];
+
+    for (int p = 0; p < N_PIPES; ++p) {
+        if (p % 12 == 0 || (p+9) % 12 == 0 || (p+4) % 12 == 0) {
+            p_m[p] = 2.5e3;
+        } else {
+            p_m[p] = 0e3;
+        }
+
+        L_all[p] = 0.7f * powf(2.f, p/12.f);
+
+        //p_m[p] = 2.5e3;
+        //L_all[p] = 0.3f * pow(2.f, p/60.f);
+    }
 
     float rho = 1.2;  // Air density [kg/m^3]
     float c = 343;    // Wave speed [m/s]
     float sqrt_2_rho = sqrtf(2.f/rho);
 
     float lam2_all[N_PIPES];
-    float dx_all[N_PIPES];
-    int nx_all[N_PIPES];
-
-    int NX = 0;  // Number of elements in full state vector
+    float *dx_all;
+    int *nx_all;
+    cudaMallocManaged(&dx_all, N_PIPES * sizeof(float));
+    cudaMallocManaged(&nx_all, N_PIPES * sizeof(int));
 
     float fs = 48e3;
     float dt = 1/fs;
@@ -129,8 +233,11 @@ int main() {
         float L = L_all[p];
 
         int nx = (int) (L/dx);
+        if (nx < 1 || nx >= THREADS_PER_BLOCK) {
+            fprintf(stderr, "Pipe %d does not fit in a thread block\n", p);
+            return 1;
+        }
         nx_all[p] = nx;
-        NX += nx+1;
 
         dx = L_all[p] / (float) nx;
         dx_all[p] = dx;
@@ -140,26 +247,27 @@ int main() {
 
         printf("Pipe %d: L=%f m, nx=%d, lam2=%f\n", p, L, nx, lam2);
     }
-    printf("Total threads: NX=%d\n", NX);
 
     float R0 = 0.3e-2;  // Bore input radius [m]
     float RN = 4e-2;    // Bore output radius [m]
 
-    float *S = (float *) malloc(NX * sizeof(float));
-    float *S_mu = (float *) malloc(NX * sizeof(float));
+    float *S = (float *) malloc(VEC_LEN * sizeof(float));
+    float *S_mu;
+    cudaMallocManaged(&S_mu, VEC_LEN * sizeof(float));
 
     float *psi_C1;
     float *psi_C2;
     float *psi_C3;
     float *psi_C4;
-    cudaMallocManaged(&psi_C1, NX * sizeof(float));
-    cudaMallocManaged(&psi_C2, NX * sizeof(float));
-    cudaMallocManaged(&psi_C3, NX * sizeof(float));
-    cudaMallocManaged(&psi_C4, NX * sizeof(float));
+    cudaMallocManaged(&psi_C1, VEC_LEN * sizeof(float));
+    cudaMallocManaged(&psi_C2, VEC_LEN * sizeof(float));
+    cudaMallocManaged(&psi_C3, VEC_LEN * sizeof(float));
+    cudaMallocManaged(&psi_C4, VEC_LEN * sizeof(float));
 
-    // Store left/right boundary indices for easier update
-    int *psi_l_indices = (int *) malloc(N_PIPES * sizeof(int));
-    int *psi_r_indices = (int *) malloc(N_PIPES * sizeof(int));
+    memset(psi_C1, 0, VEC_LEN * sizeof(float));
+    memset(psi_C2, 0, VEC_LEN * sizeof(float));
+    memset(psi_C3, 0, VEC_LEN * sizeof(float));
+    memset(psi_C4, 0, VEC_LEN * sizeof(float));
 
     int ni = 0;  // Starting index for current pipe
     for (int p = 0; p < N_PIPES; ++p) {
@@ -213,10 +321,7 @@ int main() {
             }
         }
 
-        psi_l_indices[p] = ni;
-        psi_r_indices[p] = ni+nx;
-
-        ni += nx+1;
+        ni += THREADS_PER_BLOCK;
     }
 
     // Reed
@@ -234,47 +339,34 @@ int main() {
     float *psi_next;
     float *psi_curr;
     float *psi_prev;
-    cudaMallocManaged(&psi_next, NX * sizeof(float));
-    cudaMallocManaged(&psi_curr, NX * sizeof(float));
-    cudaMallocManaged(&psi_prev, NX * sizeof(float));
+    cudaMallocManaged(&psi_next, VEC_LEN * sizeof(float));
+    cudaMallocManaged(&psi_curr, VEC_LEN * sizeof(float));
+    cudaMallocManaged(&psi_prev, VEC_LEN * sizeof(float));
 
-    memset(psi_next, 0, NX * sizeof(float));
-    memset(psi_curr, 0, NX * sizeof(float));
-    memset(psi_prev, 0, NX * sizeof(float));
-
-    // Bore state at reed boundary
-    float *psi_l = (float *) malloc(N_PIPES * sizeof(float));
-    memset(psi_l, 0, N_PIPES * sizeof(float));
+    memset(psi_next, 0, VEC_LEN * sizeof(float));
+    memset(psi_curr, 0, VEC_LEN * sizeof(float));
+    memset(psi_prev, 0, VEC_LEN * sizeof(float));
 
     // Reed state
-    float *R_y_next = (float *) malloc(N_PIPES * sizeof(float));
-    float *R_y_curr = (float *) malloc(N_PIPES * sizeof(float));
-    float *R_y_prev = (float *) malloc(N_PIPES * sizeof(float));
+    float *R_y_next;
+    float *R_y_curr;
+    float *R_y_prev;
+    float *R_zeta;  // Auxiliary variable from energy quadratization
+    cudaMallocManaged(&R_y_next, N_PIPES * sizeof(float));
+    cudaMallocManaged(&R_y_curr, N_PIPES * sizeof(float));
+    cudaMallocManaged(&R_y_prev, N_PIPES * sizeof(float));
+    cudaMallocManaged(&R_zeta, N_PIPES * sizeof(float));
+
     for (int p = 0; p < N_PIPES; ++p) {
         R_y_curr[p] = R_H0;
         R_y_prev[p] = R_H0;
     }
-
-    // Auxiliary variable from energy quadratization
-    float *R_zeta = (float *) malloc(N_PIPES * sizeof(float));
     memset(R_zeta, 0, N_PIPES * sizeof(float));
 
-    //// Bore state at reed boundary
-    //float *psi_l;
-    //cudaMallocManaged(&psi_l, N_PIPES * sizeof(float));
-    //memset(psi_l, 0, N_PIPES * sizeof(float));
+    float *audio_buf;
+    cudaMallocManaged(&audio_buf, N_PIPES * BUF_LEN * sizeof(float));
 
-    //// Reed state
-    //float *R_y_next;
-    //float *R_y_curr;
-    //float *R_y_prev;
-    //float *R_zeta;  // Auxiliary variable from energy quadratization
-    //cudaMallocManaged(&R_y_next, N_PIPES * sizeof(float));
-    //cudaMallocManaged(&R_y_curr, N_PIPES * sizeof(float));
-    //cudaMallocManaged(&R_y_prev, N_PIPES * sizeof(float));
-    //cudaMallocManaged(&R_zeta, N_PIPES * sizeof(float));
-
-    const float SIM_T = 8;
+    const float SIM_T = 16;
     const int SIM_N = (int) (SIM_T * fs);
 
     float *audio_out = (float *) calloc(SIM_N, sizeof(float));
@@ -283,75 +375,43 @@ int main() {
     double elapsed_time;
     gettimeofday(&ti, NULL);
 
-    for (int n = 0; n < SIM_N; ++n) {
-        evolve<<<1, NX>>>(psi_next, psi_curr, psi_prev, psi_C1, psi_C2, psi_C3, psi_C4);
+    for (int n = 0; n < SIM_N; n += BUF_LEN) {
+        int n_samples = SIM_N - n < BUF_LEN ? SIM_N - n : BUF_LEN;
+        evolve<<<N_PIPES, THREADS_PER_BLOCK>>>(
+            psi_next, psi_curr, psi_prev,
+            psi_C1, psi_C2, psi_C3, psi_C4,
+            R_y_next, R_y_curr, R_y_prev, R_zeta,
+            nx_all, dx_all, audio_buf, S_mu, p_m,
+            dt, rho, c, sqrt_2_rho,
+            R_S, R_w, R_m, R_w02, R_d, R_kc, R_alpha, R_H0,
+            n_samples
+        );
 
-        // We have to synchronize before solving for the reed boundary because evolve still
-        // writes to the reed boundary points (we need to overwrite)
-        cudaDeviceSynchronize();
-
-        for (int p = 0; p < N_PIPES; ++p) {
-            float dx = dx_all[p];
-
-            // Reed
-            float g = sqrtf(
-                (R_alpha+1.f) * R_kc *
-                powf(pos(-R_y_curr[p]), R_alpha-1.f) / 2.f
-            );
-
-            float R_a1 = -2.f/dt * (R_y_curr[p]-R_y_prev[p])/dt +
-                R_w02*R_y_prev[p] - R_w02*R_H0 - g*R_zeta[p]/R_m;
-            float R_a2 = 2.f/dt + 2.f*R_d + R_w02*dt + dt*g*g/(2.f*R_m);
-
-            float R_b3 = R_a2*R_m/(R_S*R_S);
-            float R_b1 = R_w*pos(R_y_curr[p])*sqrt_2_rho*R_b3;
-            float R_b2 = R_S*R_a1/R_a2*R_b3;
-
-            float R_beta = 2.f*c*c/dx;
-            float R_c1 = -2.f*S_mu[psi_l_indices[p]]/(rho*R_beta*dt);
-            float R_c2 =
-                -R_c1*p_m[p] -
-                2.f*c*c*S_mu[psi_l_indices[p]]/(R_beta*dx) *
-                    (psi_curr[psi_l_indices[p]+1]-psi_curr[psi_l_indices[p]])/dx -
-                2.f*S_mu[psi_l_indices[p]]/(R_beta*dt) *
-                    (psi_curr[psi_l_indices[p]]-psi_prev[psi_l_indices[p]])/dt;
-
-            float R_d1 = R_b1/(1.f-R_b3*R_c1);
-            float R_d2 = (R_b2-R_b3*R_c2)/(1.f-R_b3*R_c1);
-
-            float p_delta_C = -R_d1 + sqrtf(R_d1*R_d1 + 4.f*fabsf(R_d2));
-            float p_delta = -sign(R_d2) * p_delta_C*p_delta_C / 4.f;
-            float p_in = p_m[p]-p_delta;
-
-            float R_e1 = 1.f/(dt*dt) + R_d/dt + R_w02/2.f + g*g/(4.f*R_m);
-            float R_e2 = -2.f/(dt*dt);
-            float R_e3 = 1.f/(dt*dt) - R_d/dt + R_w02/2.f - g*g/(4.f*R_m);
-            float R_e4 = -R_w02*R_H0 - g*R_zeta[p]/R_m;
-
-            R_y_next[p] = (
-                -R_S*p_delta/R_m - R_e2*R_y_curr[p] - R_e3*R_y_prev[p] - R_e4
-            ) / R_e1;
-
-            R_zeta[p] -= g*(R_y_next[p]-R_y_prev[p])/2.f;
-
-            // Reed-driven boundary at left end
-            psi_next[psi_l_indices[p]] = p_in*2.f*dt/rho + psi_prev[psi_l_indices[p]];
-
-            // Pressure at the radiating end
-            audio_out[n] += rho * (
-                psi_next[psi_r_indices[p]] - psi_prev[psi_r_indices[p]]
-            ) / (2.f*dt);
+        cudaError_t err = cudaDeviceSynchronize();
+        if (err != cudaSuccess) {
+            fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(err));
+            return 1;
         }
 
-        float *tmp = psi_prev;
-        psi_prev = psi_curr;
-        psi_curr = psi_next;
-        psi_next = tmp;
+        // Mix pipe outputs
+        for (int k = 0; k < n_samples; ++k) {
+            for (int p = 0; p < N_PIPES; ++p) {
+                audio_out[n+k] += audio_buf[p*BUF_LEN + k];
+            }
+        }
 
-        tmp = R_y_prev;
-        R_y_prev = R_y_curr;
-        R_y_curr = R_y_next;
-        R_y_next = tmp;
+        // Rotate state vectors to match GPU
+        for (int k = 0; k < n_samples % 3; ++k) {
+            float *tmp = psi_prev;
+            psi_prev = psi_curr;
+            psi_curr = psi_next;
+            psi_next = tmp;
+
+            tmp = R_y_prev;
+            R_y_prev = R_y_curr;
+            R_y_curr = R_y_next;
+            R_y_next = tmp;
+        }
     }
 
     gettimeofday(&tf, NULL);
@@ -359,7 +419,7 @@ int main() {
     elapsed_time += (tf.tv_usec - ti.tv_usec) / 1.0e6;
     printf("Elapsed time: %f s\n", elapsed_time);
 
-    write_wav("audio_out_cuda.wav", audio_out, SIM_N, fs);
+    write_wav("cuda_audio_out.wav", audio_out, SIM_N, fs);
 
     return 0;
 }
