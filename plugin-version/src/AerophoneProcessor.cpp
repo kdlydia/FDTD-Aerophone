@@ -10,6 +10,7 @@ void AerophoneProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     _dampedwave.prepareToPlay(sampleRate, samplesPerBlock);
     _oscillator.prepareToPlay (sampleRate, samplesPerBlock);
+    _aerophone.prepareToPlay(sampleRate, samplesPerBlock);
 }
 void AerophoneProcessor::releaseResources() {}
 
@@ -36,11 +37,18 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new AerophoneP
 
 void AerophoneProcessor::excite()
 {
-    _dampedwave.excite(static_cast<int>(_dampedwave._N * .1), .9);
+    //_dampedwave.excite(static_cast<int>(static_cast<float>(_dampedwave._N) * .1f), .9f);
+    //_aerophone.excite();
+}
+
+void AerophoneProcessor::excitePulseTrain(bool on)
+{
+    _aerophone.excite(on);
 }
 
 void AerophoneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {   
-    _dampedwave.processBlock(buffer, midi);
+    //_dampedwave.processBlock(buffer, midi);
     //_oscillator.processBlock (buffer, midi);
+    _aerophone.processBlock(buffer, midi);
 }

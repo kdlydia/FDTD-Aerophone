@@ -4,6 +4,7 @@
 
 #include "HarmonicOscillator.h"
 #include "DampedWave.h"
+#include "AerophoneSolver.h"
 
 class AerophoneProcessor final : public juce::AudioProcessor
 {
@@ -35,10 +36,12 @@ public:
 
     // Called from the GUI thread; read on the audio thread.
     void excite();
+    void excitePulseTrain(bool on);
 
 private:
     HarmonicOscillator _oscillator;
     DampedWave _dampedwave;
+    AerophoneSolver _aerophone;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AerophoneProcessor)
 };
