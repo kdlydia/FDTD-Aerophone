@@ -103,7 +103,7 @@ float sign(float x) {
 int main() {
     float rho = 1.2;  // Air density [kg/m^3]
     float c = 343;    // Wave speed [m/s]
-    float L = 1.0;    // Bore length [m]
+    float L = 0.9;    // Bore length [m]
     float sqrt_2_rho = sqrtf(2.f/rho);
 
     // Discretization
@@ -115,8 +115,8 @@ int main() {
     float lam = c * dt/dx;
     float lam2 = powf(lam,2);
 
-    float R0 = 0.3e-2;  // Bore input radius [m]
-    float RN = 4e-2;    // Bore output radius [m]
+    float R0 = 0.255e-2;  // Bore input radius [m]
+    float RN = 3e-2;    // Bore output radius [m]
     float *S = malloc((nx+1) * sizeof(float));
     float *S_mu = malloc((nx+1) * sizeof(float));
     for (int i = 0; i < nx+1; ++i) {
@@ -151,7 +151,7 @@ int main() {
     float a3_r = 2 - powf(lam,2) * (S[nx] + 2*S[nx] + S[nx-1]) / 2.f / S_mu[nx];
 
     // Reed
-    float p_m = 2e3;        // Blowing pressure [Pa]
+    float p_m = 3e3;        // Blowing pressure [Pa]
     float R_S = 100e-6;     // Area [m^2]
     float R_w = 2e-2;       // Flow width [m]
     float R_m = 8e-6;       // Mass [kg]
@@ -172,7 +172,7 @@ int main() {
     float R_y_prev = R_H0;
     float R_zeta = 0;  // Auxiliary variable from energy quadratization
 
-    const float SIM_T = 5;
+    const float SIM_T = 10;
     const int SIM_N = (int) (SIM_T * fs);
 
     float *audio_out = malloc(SIM_N * sizeof(float));
@@ -246,7 +246,7 @@ int main() {
         R_y_curr = R_y_next;
     }
 
-    write_wav("audio_out.wav", audio_out, SIM_N, fs);
+    write_wav("cpu.wav", audio_out, SIM_N, fs);
 
     return 0;
 }

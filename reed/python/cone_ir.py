@@ -65,14 +65,14 @@ M = sp.sparse.diags_array(
 psi_next = np.zeros(nx+1)
 psi_curr = np.zeros(nx+1)
 psi_prev = np.zeros(nx+1)
-#psi_prev[4] = 1000  # Impulse into the system
+psi_prev[4] = 1000  # Impulse into the system
 
 # Reed state
 R_y_curr = R_H0
 R_y_prev = R_H0
 R_zeta = 0
 
-SIM_T = 6  # Simulation time [s]
+SIM_T = 1  # Simulation time [s]
 SIM_N = int(SIM_T * fs)
 
 pressure = np.zeros((SIM_N, nx+1))
@@ -115,7 +115,7 @@ def plot_stft(f, hop_size, sr, ax=None):
 
     if ax is None:
         save = True
-        fig, ax = plt.subplots(1, 1, figsize=(11, 2.5), layout='constrained')
+        fig, ax = plt.subplots(1, 1, figsize=(8, 2.5), layout='constrained')
     else:
         save = False
 
@@ -128,7 +128,7 @@ def plot_stft(f, hop_size, sr, ax=None):
     ax.set_ylim([20, sr/2])
 
     if save:
-        fig.savefig('./plt/spectrogram_nonlinear.png', dpi=800)
+        fig.savefig('./cone_ir.png', dpi=800)
 
 
 for n in range(SIM_N):
@@ -151,39 +151,39 @@ for n in range(SIM_N):
     #psi_next[-1] = a1_r*psi_curr[-2] + a2_r*psi_curr[-1] + a3_r*psi_curr[-1] - psi_prev[-1]
 
     # Closed boundary at left end
-    #psi_next[0] = a1_l*psi_curr[1] + a2_l*psi_curr[0] + a3_l*psi_curr[0] - psi_prev[0]
+    psi_next[0] = a1_l*psi_curr[1] + a2_l*psi_curr[0] + a3_l*psi_curr[0] - psi_prev[0]
 
-    # Reed
-    g = np.sqrt((R_alpha+1) * R_kc * pos(-R_y_curr)**(R_alpha-1) / 2)
+    ## Reed
+    #g = np.sqrt((R_alpha+1) * R_kc * pos(-R_y_curr)**(R_alpha-1) / 2)
 
-    R_a1 = -2/dt * (R_y_curr-R_y_prev)/dt + R_w02*R_y_prev - R_w02*R_H0 - g*R_zeta/R_m
-    R_a2 = 2/dt + 2*R_d + R_w02*dt + dt*(g**2)/2/R_m
+    #R_a1 = -2/dt * (R_y_curr-R_y_prev)/dt + R_w02*R_y_prev - R_w02*R_H0 - g*R_zeta/R_m
+    #R_a2 = 2/dt + 2*R_d + R_w02*dt + dt*(g**2)/2/R_m
 
-    R_b3 = R_a2 * R_m / R_S**2
-    R_b1 = R_w * pos(R_y_curr) * np.sqrt(2/rho) * R_b3
-    R_b2 = R_S*R_a1/R_a2 * R_b3
+    #R_b3 = R_a2 * R_m / R_S**2
+    #R_b1 = R_w * pos(R_y_curr) * np.sqrt(2/rho) * R_b3
+    #R_b2 = R_S*R_a1/R_a2 * R_b3
 
-    R_beta = 2*(c**2) / dx
-    R_c1 = -2*S_mu[0] / (rho*R_beta*dt)
-    R_c2 = -R_c1*p_m - \
-        2*(c**2)*S_mu[0] / (R_beta*dx) * (psi_curr[1]-psi_curr[0])/dx - \
-        2*S_mu[0] / (R_beta*dt) * (psi_curr[0]-psi_prev[0])/dt
+    #R_beta = 2*(c**2) / dx
+    #R_c1 = -2*S_mu[0] / (rho*R_beta*dt)
+    #R_c2 = -R_c1*p_m - \
+    #    2*(c**2)*S_mu[0] / (R_beta*dx) * (psi_curr[1]-psi_curr[0])/dx - \
+    #    2*S_mu[0] / (R_beta*dt) * (psi_curr[0]-psi_prev[0])/dt
 
-    R_d1 = R_b1 / (1 - R_b3*R_c1)
-    R_d2 = (R_b2 - R_b3*R_c2) / (1 - R_b3*R_c1)
-    p_delta = -np.sign(R_d2) * (-R_d1 + np.sqrt(R_d1**2 + 4*np.abs(R_d2)))**2 / 4
-    p_in = p_m-p_delta
+    #R_d1 = R_b1 / (1 - R_b3*R_c1)
+    #R_d2 = (R_b2 - R_b3*R_c2) / (1 - R_b3*R_c1)
+    #p_delta = -np.sign(R_d2) * (-R_d1 + np.sqrt(R_d1**2 + 4*np.abs(R_d2)))**2 / 4
+    #p_in = p_m-p_delta
 
-    R_e1 = 1/dt**2 + R_d/dt + R_w02/2 + g**2/4/R_m
-    R_e2 = -2/dt**2
-    R_e3 = 1/dt**2 - R_d/dt + R_w02/2 - g**2/4/R_m
-    R_e4 = -R_w02*R_H0 - g*R_zeta/R_m
-    R_y_next = (-R_S*p_delta/R_m - R_e2*R_y_curr - R_e3*R_y_prev - R_e4) / R_e1
-    R_zeta_next = -g * (R_y_next-R_y_prev)/2 + R_zeta
+    #R_e1 = 1/dt**2 + R_d/dt + R_w02/2 + g**2/4/R_m
+    #R_e2 = -2/dt**2
+    #R_e3 = 1/dt**2 - R_d/dt + R_w02/2 - g**2/4/R_m
+    #R_e4 = -R_w02*R_H0 - g*R_zeta/R_m
+    #R_y_next = (-R_S*p_delta/R_m - R_e2*R_y_curr - R_e3*R_y_prev - R_e4) / R_e1
+    #R_zeta_next = -g * (R_y_next-R_y_prev)/2 + R_zeta
 
-    psi_next[0] = p_in*2*dt/rho + psi_prev[0]
+    #psi_next[0] = p_in*2*dt/rho + psi_prev[0]
 
-    f_c = -dt * g**2 / 2 * (R_y_next-R_y_prev) / (2*dt) + g*R_zeta
+    #f_c = -dt * g**2 / 2 * (R_y_next-R_y_prev) / (2*dt) + g*R_zeta
 
     # Pressure is related to the time derivative of psi
     pressure[n,:] = rho * (psi_next - psi_prev) / (2*dt)
@@ -191,10 +191,10 @@ for n in range(SIM_N):
     psi_prev[:] = psi_curr[:]
     psi_curr[:] = psi_next[:]
 
-    R_zeta = R_zeta_next
+    #R_zeta = R_zeta_next
 
-    R_y_prev = R_y_curr
-    R_y_curr = R_y_next
+    #R_y_prev = R_y_curr
+    #R_y_curr = R_y_next
 
 
 fig_anim, ax_anim = plt.subplots(1, 1)
@@ -215,9 +215,6 @@ anim = matplotlib.animation.FuncAnimation(
 )
 
 audio_out = pressure[:,-1]
-out_normalized = audio_out / np.max(np.abs(audio_out))
-sf.write('./plt/audio_out.mp3', 0.7 * out_normalized, int(fs))
-
 audio_fft = np.fft.rfft(audio_out)
 audio_logmag = 20*np.log10(np.abs(audio_fft) + 1e-9)
 audio_logmag -= np.max(audio_logmag)
@@ -228,6 +225,8 @@ ax.set_xlabel('Frequency [Hz]')
 ax.set_ylabel('Magnitude [dB]')
 ax.set_xlim([20, 20e3])
 ax.set_ylim([-100, 5])
+
+np.save('./cone_ir.npy', audio_logmag)
 
 dft_size = 1024
 hop_size = dft_size//2

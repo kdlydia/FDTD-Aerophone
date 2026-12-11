@@ -76,6 +76,7 @@ SIM_T = 6  # Simulation time [s]
 SIM_N = int(SIM_T * fs)
 
 pressure = np.zeros((SIM_N, nx+1))
+reed_y = np.zeros(SIM_N)
 
 
 def pos(x):
@@ -115,7 +116,7 @@ def plot_stft(f, hop_size, sr, ax=None):
 
     if ax is None:
         save = True
-        fig, ax = plt.subplots(1, 1, figsize=(11, 2.5), layout='constrained')
+        fig, ax = plt.subplots(1, 1, figsize=(8, 2.5), layout='constrained')
     else:
         save = False
 
@@ -128,7 +129,7 @@ def plot_stft(f, hop_size, sr, ax=None):
     ax.set_ylim([20, sr/2])
 
     if save:
-        fig.savefig('./plt/spectrogram_nonlinear.png', dpi=800)
+        fig.savefig('./reed_demo_stft.png', dpi=800)
 
 
 for n in range(SIM_N):
@@ -187,6 +188,7 @@ for n in range(SIM_N):
 
     # Pressure is related to the time derivative of psi
     pressure[n,:] = rho * (psi_next - psi_prev) / (2*dt)
+    reed_y[n] = R_y_curr
 
     psi_prev[:] = psi_curr[:]
     psi_curr[:] = psi_next[:]
@@ -216,18 +218,30 @@ anim = matplotlib.animation.FuncAnimation(
 
 audio_out = pressure[:,-1]
 out_normalized = audio_out / np.max(np.abs(audio_out))
-sf.write('./plt/audio_out.mp3', 0.7 * out_normalized, int(fs))
+sf.write('./reed_demo.mp3', 0.7 * out_normalized, int(fs))
 
-audio_fft = np.fft.rfft(audio_out)
-audio_logmag = 20*np.log10(np.abs(audio_fft) + 1e-9)
-audio_logmag -= np.max(audio_logmag)
-freqs = np.linspace(0, fs/2, num=len(audio_fft))
-fig, ax = plt.subplots(1, 1)
-ax.semilogx(freqs, audio_logmag, color='black')
+ir_logmag = np.load('./cone_ir.npy')
+
+audio_ranges_s = [(1, 2), (5, 6)]
+fft_colors = ['red', 'blue']
+fft_labels = ['1-2 s', '5-6 s']
+fig, ax = plt.subplots(1, 1, figsize=(8, 2.5), layout='constrained')
+for i, audio_range in enumerate(audio_ranges_s):
+    ni = int(audio_range[0]*fs)
+    nf = int(audio_range[1]*fs)
+    audio_fft = np.fft.rfft(reed_y[ni:nf])
+    audio_logmag = 20*np.log10(np.abs(audio_fft) + 1e-9)
+    audio_logmag -= np.max(audio_logmag)
+    freqs = np.linspace(0, fs/2, num=len(audio_fft))
+    ax.semilogx(freqs, audio_logmag, color=fft_colors[i], label=fft_labels[i])
+freqs = np.linspace(0, fs/2, num=len(ir_logmag))
+ax.semilogx(freqs, ir_logmag, color='black', label='Impulse Response')
 ax.set_xlabel('Frequency [Hz]')
-ax.set_ylabel('Magnitude [dB]')
+ax.set_ylabel('Pressure Magnitude [dB]')
 ax.set_xlim([20, 20e3])
 ax.set_ylim([-100, 5])
+ax.legend()
+fig.savefig('./reed_demo_fft.png', dpi=800)
 
 dft_size = 1024
 hop_size = dft_size//2
